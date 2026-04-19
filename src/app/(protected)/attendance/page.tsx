@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRole } from '@/hooks/use-role'
+import { logAuditEvent } from '@/lib/audit'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -387,6 +388,14 @@ export default function AttendancePage() {
       setSelectedMembers(new Set())
       setConfirmDialog({ open: false, member: null, mode: 'single' })
       toast.success(`${memberIds.length} member(s) marked as ${status}`)
+      
+      const statusText = status === 'present' ? 'present' : 'absent'
+      const memberCount = memberIds.length
+      await logAuditEvent(
+        'attendance_marked',
+        `Marked ${memberCount} member(s) as ${statusText} for ${selectedService.name}`,
+        profile.id
+      )
     } catch (error) {
       console.error('Error saving attendance:', error)
       toast.error('Failed to save attendance')
@@ -530,8 +539,8 @@ export default function AttendancePage() {
                   setAttendance(new Map())
                 }}
               >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select service" />
+                <SelectTrigger className="w-[200px] justify-between">
+                  {selectedService?.name || 'Select service'}
                 </SelectTrigger>
                 <SelectContent>
                   {servicesForSelectedDate.length === 0 ? (
@@ -663,12 +672,12 @@ export default function AttendancePage() {
                           </TableCell>
                           <TableCell>
                             {isPresent ? (
-                              <Badge variant="default" className="bg-green-600">
+                              <Badge className="bg-green-100 text-green-800 hover:bg-green-100 dark:bg-green-900 dark:text-green-100">
                                 <CheckCircle2 className="mr-1 h-3 w-3" />
                                 Present
                               </Badge>
                             ) : isAbsent ? (
-                              <Badge variant="secondary">
+                              <Badge className="bg-red-100 text-red-800 hover:bg-red-100 dark:bg-red-900 dark:text-red-100">
                                 <XCircle className="mr-1 h-3 w-3" />
                                 Absent
                               </Badge>
@@ -683,7 +692,7 @@ export default function AttendancePage() {
                                 variant={isPresent ? 'outline' : 'default'}
                                 onClick={() => handleSingleMark(member)}
                               >
-                                {isPresent ? 'Undo' : 'Present'}
+                                {isPresent ? 'Undo' : 'Mark Present'}
                               </Button>
                             </TableCell>
                           )}
@@ -821,11 +830,13 @@ export default function AttendancePage() {
                           <TableCell>{record.service.name}</TableCell>
                           <TableCell>
                             {record.status === 'present' ? (
-                              <Badge variant="default" className="bg-green-600">
+                              <Badge className="bg-green-100 text-green-800 hover:bg-green-100 dark:bg-green-900 dark:text-green-100">
                                 Present
                               </Badge>
                             ) : (
-                              <Badge variant="secondary">Absent</Badge>
+                              <Badge className="bg-red-100 text-red-800 hover:bg-red-100 dark:bg-red-900 dark:text-red-100">
+                                Absent
+                              </Badge>
                             )}
                           </TableCell>
                           <TableCell className="text-muted-foreground">

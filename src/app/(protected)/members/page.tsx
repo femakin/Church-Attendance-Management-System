@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, useTransition } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRole } from '@/hooks/use-role'
+import { uploadImage } from '@/app/actions/upload'
+import { logAuditEvent } from '@/lib/audit'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -50,6 +52,7 @@ import {
   Trash2,
   Download,
   MoreHorizontal,
+  Eye,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import Papa from 'papaparse'
@@ -78,6 +81,8 @@ interface Member {
   marital_status: string | null
   children_count: number | null
   dept_id: string | null
+  born_again: boolean | null
+  baptised: boolean | null
   created_at: string
 }
 
@@ -102,6 +107,8 @@ interface MemberFormData {
   children_count: string
   dept_id: string
   image_url: string
+  born_again: string
+  baptised: string
 }
 
 const initialFormData: MemberFormData = {
@@ -119,6 +126,8 @@ const initialFormData: MemberFormData = {
   children_count: '0',
   dept_id: '',
   image_url: '',
+  born_again: '',
+  baptised: '',
 }
 
 export default function MembersPage() {
@@ -136,10 +145,16 @@ export default function MembersPage() {
   const [formData, setFormData] = useState<MemberFormData>(initialFormData)
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const [viewingMember, setViewingMember] = useState<Member | null>(null)
+  const [isPending, startTransition] = useTransition()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [deptFilter, setDeptFilter] = useState('')
+  const [genderFilter, setGenderFilter] = useState('')
+  const [maritalFilter, setMaritalFilter] = useState('')
+  const [bornAgainFilter, setBornAgainFilter] = useState('')
 
   useEffect(() => {
     const fetchData = async () => {
@@ -166,7 +181,13 @@ export default function MembersPage() {
 
   const filteredMembers = members.filter((member) => {
     const fullName = `${member.first_name} ${member.last_name} ${member.middle_name || ''}`.toLowerCase()
-    return fullName.includes(searchQuery.toLowerCase())
+    if (!fullName.includes(searchQuery.toLowerCase())) return false
+    if (deptFilter && member.dept_id !== deptFilter) return false
+    if (genderFilter && member.gender !== genderFilter) return false
+    if (maritalFilter && member.marital_status !== maritalFilter) return false
+    if (bornAgainFilter === 'yes' && member.born_again !== true) return false
+    if (bornAgainFilter === 'no' && (member.born_again === null || member.born_again !== false)) return false
+    return true
   })
 
   const canEdit = isAdmin || isWorker || isMember
@@ -193,6 +214,8 @@ export default function MembersPage() {
       children_count: member.children_count?.toString() || '0',
       dept_id: member.dept_id || '',
       image_url: member.image_url || '',
+      born_again: member.born_again === true ? 'yes' : member.born_again === false ? 'no' : '',
+      baptised: member.baptised === true ? 'yes' : member.baptised === false ? 'no' : '',
     })
     setIsSheetOpen(true)
   }
@@ -206,26 +229,21 @@ export default function MembersPage() {
     if (!file) return
 
     setUploadingImage(true)
-    const fileExt = file.name.split('.').pop()
-    const fileName = `${Date.now()}.${fileExt}`
 
-    const { error: uploadError } = await supabase.storage
-      .from('member-photos')
-      .upload(fileName, file)
+    const formData = new FormData()
+    formData.append('file', file)
 
-    if (uploadError) {
-      toast.error('Failed to upload image')
+    startTransition(async () => {
+      const result = await uploadImage(formData)
+      
+      if (result.error) {
+        toast.error(result.error)
+      } else if (result.url) {
+        setFormData((prev) => ({ ...prev, image_url: result.url }))
+        toast.success('Image uploaded successfully')
+      }
       setUploadingImage(false)
-      return
-    }
-
-    const { data: { publicUrl } } = supabase.storage
-      .from('member-photos')
-      .getPublicUrl(fileName)
-
-    setFormData((prev) => ({ ...prev, image_url: publicUrl }))
-    toast.success('Image uploaded successfully')
-    setUploadingImage(false)
+    })
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -236,6 +254,14 @@ export default function MembersPage() {
     }
 
     setSaving(true)
+
+    const normalizeYesNo = (value: string): boolean | null => {
+      if (!value) return null
+      const lower = value.toLowerCase()
+      if (lower === 'yes' || lower === 'y' || lower === 'true') return true
+      if (lower === 'no' || lower === 'n' || lower === 'false') return false
+      return null
+    }
 
     const memberData = {
       first_name: formData.first_name,
@@ -252,6 +278,8 @@ export default function MembersPage() {
       children_count: parseInt(formData.children_count) || 0,
       dept_id: formData.dept_id || null,
       image_url: formData.image_url || null,
+      born_again: normalizeYesNo(formData.born_again),
+      baptised: normalizeYesNo(formData.baptised),
     }
 
     try {
@@ -263,6 +291,12 @@ export default function MembersPage() {
 
         if (error) throw error
         toast.success('Member updated successfully')
+        
+        await logAuditEvent(
+          'member_updated',
+          `Updated member: ${memberData.first_name} ${memberData.last_name}`,
+          user?.id || ''
+        )
 
         setMembers(members.map(m =>
           m.id === editingMember.id ? { ...m, ...memberData } : m
@@ -276,6 +310,13 @@ export default function MembersPage() {
 
         if (error) throw error
         toast.success('Member added successfully')
+        
+        await logAuditEvent(
+          'member_created',
+          `Created member: ${memberData.first_name} ${memberData.last_name}`,
+          user?.id || ''
+        )
+        
         setMembers([...members, data])
       }
 
@@ -309,6 +350,13 @@ export default function MembersPage() {
       }
 
       toast.success('Member deleted successfully')
+      
+      await logAuditEvent(
+        'member_deleted',
+        `Deleted member: ${memberToDelete.first_name} ${memberToDelete.last_name}`,
+        user?.id || ''
+      )
+      
       setMembers(members.filter(m => m.id !== memberToDelete.id))
       setIsDeleteDialogOpen(false)
       setMemberToDelete(null)
@@ -322,28 +370,115 @@ export default function MembersPage() {
     const file = e.target.files?.[0]
     if (!file) return
 
+    const monthNames: string[] = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec', 'january', 'february', 'march', 'april', 'may ', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+
     const convertDate = (dateStr: string | null | undefined): string | null => {
-      if (!dateStr) return null
-      const parts = dateStr.split('-')
-      if (parts.length === 3) {
-        if (parts[0].length === 4) return dateStr
-        const [day, month, year] = parts
-        return `${year}-${month}-${day}`
+      if (!dateStr || typeof dateStr !== 'string') return null
+      
+      const trimmed = dateStr.trim().toLowerCase()
+      if (!trimmed || trimmed === '' || trimmed === '-' || trimmed === 'n/a' || trimmed === 'na' || trimmed === 'none' || trimmed === 'null' || trimmed === 'undefined') return null
+
+      try {
+        let year = new Date().getFullYear()
+        let month = 1
+        let day = 1
+        
+        // Check if it's just a number (day of month)
+        if (/^\d{1,2}$/.test(trimmed)) {
+          const d = parseInt(trimmed, 10)
+          if (d >= 1 && d <= 31) {
+            day = d
+            return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+          }
+          return null
+        }
+        
+        // Check for DD/MM or DD-MM (day/month with current year)
+        if (/^\d{1,2}[-\/]\d{1,2}$/.test(trimmed)) {
+          const parts = trimmed.split(/[-\/]/)
+          const d = parseInt(parts[0], 10)
+          const m = parseInt(parts[1], 10)
+          if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+            day = d
+            month = m
+            return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+          }
+          return null
+        }
+        
+        // Check for full date with various separators
+        const fullDateMatch = trimmed.match(/^(\d{1,4})[-/\s](\d{1,2}|[a-zA-Z]+)[-/\s](\d{1,4})$/i)
+        if (fullDateMatch) {
+          const part1 = fullDateMatch[1]
+          const part2 = fullDateMatch[2]
+          const part3 = fullDateMatch[3]
+          
+          // Determine which part is year
+          if (part1.length === 4) year = parseInt(part1, 10)
+          else if (part3.length === 4) year = parseInt(part3, 10)
+          
+          // Check for month name in any position
+          for (const part of [part1, part2, part3]) {
+            const monthIndex = monthNames.findIndex(m => part.toLowerCase().includes(m))
+            if (monthIndex >= 0 && monthIndex < 12) {
+              month = monthIndex + 1
+              break
+            }
+            const numPart = parseInt(part, 10)
+            if (!isNaN(numPart) && numPart >= 1 && numPart <= 12) {
+              month = numPart
+            }
+          }
+          
+          // Get day
+          const dayParts = [part1, part2, part3].filter(p => !isNaN(parseInt(p, 10)) && parseInt(p, 10) <= 31)
+          if (dayParts.length > 0) {
+            const d = parseInt(dayParts[dayParts.length - 1], 10)
+            if (d >= 1 && d <= 31) day = d
+          }
+          
+          // Validate
+          if (year >= 1900 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+            return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+          }
+        }
+        
+        // Try native Date parsing as fallback
+        const date = new Date(dateStr)
+        if (!isNaN(date.getTime()) && date.getFullYear() > 1900 && date.getFullYear() < 2100) {
+          return date.toISOString().split('T')[0]
+        }
+        
+        return null
+      } catch {
+        console.log('Could not parse date:', dateStr)
+        return null
       }
-      return dateStr
     }
 
     const normalizeGender = (gender: string | undefined): 'male' | 'female' | null => {
-      if (!gender) return null
-      const lower = gender.toLowerCase()
-      if (lower === 'male' || lower === 'female') return lower
+      if (!gender || typeof gender !== 'string') return null
+      const lower = gender.toLowerCase().trim()
+      if (lower === 'male' || lower === 'm') return 'male'
+      if (lower === 'female' || lower === 'f') return 'female'
       return null
     }
 
     const normalizeMaritalStatus = (status: string | undefined): 'single' | 'married' | 'divorced' | 'widowed' | null => {
-      if (!status) return null
-      const lower = status.toLowerCase()
-      if (['single', 'married', 'divorced', 'widowed'].includes(lower)) return lower as 'single' | 'married' | 'divorced' | 'widowed'
+      if (!status || typeof status !== 'string') return null
+      const lower = status.toLowerCase().trim()
+      if (lower === 'single' || lower === 's') return 'single'
+      if (lower === 'married' || lower === 'm') return 'married'
+      if (lower === 'divorced' || lower === 'd') return 'divorced'
+      if (lower === 'widowed' || lower === 'w') return 'widowed'
+      return null
+    }
+
+    const normalizeYesNo = (value: string | undefined): boolean | null => {
+      if (!value || typeof value !== 'string') return null
+      const lower = value.toLowerCase().trim()
+      if (lower === 'yes' || lower === 'y' || lower === 'true') return true
+      if (lower === 'no' || lower === 'n' || lower === 'false') return false
       return null
     }
 
@@ -360,44 +495,131 @@ export default function MembersPage() {
           }
 
           const data = results.data as Record<string, string>[]
-          const membersToImport = data.map((row) => ({
-            first_name: row.first_name || row.firstName || row['First Name'] || '',
-            last_name: row.last_name || row.lastName || row['Last Name'] || '',
-            middle_name: row.middle_name || row.middleName || row['Middle Name'] || null,
-            gender: normalizeGender(row.gender),
-            dob: convertDate(row.dob || row.date_of_birth || row.dob),
-            phone: row.phone || row.phone_number || row['Phone'] || null,
-            email: row.email || row['Email'] || null,
-            address: row.address || row['Address'] || null,
-            occupation: row.occupation || row['Occupation'] || null,
-            marital_status: normalizeMaritalStatus(row.marital_status),
-            children_count: parseInt(row.children_count || row.childrenCount || row['Children Count'] || '0') || 0,
-            image_url: row.image_url || row.imageUrl || row['Image URL'] || null,
-            dept_id: row.dept_id || row.deptId || null,
-          })).filter(m => m.first_name && m.last_name)
+          const membersToImport = data.map((row) => {
+            const fullName = row['Full Name'] || row['Full Name '] || row['full_name'] || ''
+            let firstName = ''
+            let lastName = ''
+            
+            if (fullName) {
+              const parts = fullName.trim().split(' ')
+              if (parts.length >= 2) {
+                firstName = parts[0]
+                lastName = parts.slice(1).join(' ')
+              } else {
+                firstName = fullName
+                lastName = ''
+              }
+            }
+
+return {
+              first_name: row['first_name'] || firstName || '',
+              last_name: row['last_name'] || lastName || '',
+              middle_name: null,
+              gender: normalizeGender(row['Gender'] || row['gender']),
+              dob: convertDate(row['Date of Birth'] || row['dob']),
+              phone: row['Phone Number'] || row['phone'],
+              email: row['Email address'] || row['email'],
+              address: row['Address'] || row['address'],
+              occupation: row['Occupation'] || row['occupation'],
+              anniversary: convertDate(row['Wedding Anniversary'] || row['anniversary']),
+              marital_status: normalizeMaritalStatus(row['Marital Status'] || row['marital_status']),
+              children_count: parseInt(row['Children Count'] || row['children_count'] || '0', 10) || 0,
+              image_url: row['Image (url)'] || row['image_url'],
+              dept_id: null,
+              born_again: normalizeYesNo(row['Born Again?'] || row['born_again']),
+              baptised: normalizeYesNo(row['Baptised?'] || row['baptised']),
+            }
+          }).filter(m => m.first_name && m.last_name)
 
           if (membersToImport.length === 0) {
-            toast.error('No valid members found in CSV')
+            toast.error('No valid members found in CSV. Please check that your CSV has entries with First Name and Last Name.')
             return
           }
 
-          const { data: imported, error } = await supabase
-            .from('members')
-            .insert(membersToImport)
-            .select()
+          // Get existing departments
+          const { data: existingDepts } = await supabase.from('departments').select('id, name')
+          const deptMap = new Map(existingDepts?.map(d => [d.name.toLowerCase(), d.id]) || [])
+          
+          // Find departments in CSV that don't exist
+          const csvDeptNames = new Set<string>()
+          data.forEach(row => {
+            const deptName = row['Church Unit(S)'] || row['Church Unit'] || row['church_unit'] || row['Department'] || row['Department '] || row['Church'] || row['Unit'] || ''
+            if (deptName && deptName.trim()) {
+              csvDeptNames.add(deptName.trim())
+            }
+          })
+          
+          // Create missing departments
+          const newDepts: { name: string; id: string }[] = []
+          for (const deptName of csvDeptNames) {
+            if (!deptMap.has(deptName.toLowerCase())) {
+              const { data: newDept, error: createError } = await supabase
+                .from('departments')
+                .insert({ name: deptName })
+                .select('id, name')
+                .single()
+              
+              if (!createError && newDept) {
+                deptMap.set(newDept.name.toLowerCase(), newDept.id)
+                newDepts.push(newDept)
+              }
+            }
+          }
+          
+          if (newDepts.length > 0) {
+            toast.info(`Created ${newDepts.length} new department(s): ${newDepts.map(d => d.name).join(', ')}`)
+          }
 
-          if (error) {
-            console.error('CSV import error:', error)
-            toast.error('Import failed. Please check your CSV format and try again.')
+          // Map department names to IDs
+          const csvData = data as Record<string, string>[]
+          const membersWithDepts = membersToImport.map((row, idx) => {
+            const csvRow = csvData[idx]
+            const csvDeptName = csvRow?.['Church Unit(S)'] || csvRow?.['Church Unit'] || csvRow?.['church_unit'] || csvRow?.['Department'] || ''
+            const matchedDeptId = csvDeptName.trim() ? deptMap.get(csvDeptName.toLowerCase()) : null
+            return { ...row, dept_id: matchedDeptId }
+          })
+
+          let imported = []
+          let insertError = null
+          
+          // Try inserting in batches
+          const batchSize = 50
+          for (let i = 0; i < membersWithDepts.length; i += batchSize) {
+            const batch = membersWithDepts.slice(i, i + batchSize)
+            const { data, error } = await supabase
+              .from('members')
+              .insert(batch)
+              .select()
+            
+            if (error) {
+              insertError = error
+              console.error('CSV import batch error:', error)
+              break
+            }
+            if (data) imported.push(...data)
+          }
+
+          if (insertError) {
+            const errorMsg = insertError.message || ''
+            
+            if (errorMsg.includes('date')) {
+              toast.error('Date format error in CSV. Please use YYYY-MM-DD format (e.g., 2020-12-15).')
+            } else if (errorMsg.includes('email')) {
+              toast.error('Email format error. Please check email addresses are valid.')
+            } else if (errorMsg.includes('duplicate')) {
+              toast.error('Some members already exist. They may be duplicates.')
+            } else {
+              toast.error(`Import failed: ${errorMsg}. Please check your CSV data.`)
+            }
             return
           }
 
-          toast.success(`Successfully imported ${imported?.length || 0} members`)
-          setMembers([...members, ...(imported || [])])
+          toast.success(`Successfully imported ${imported.length} members`)
+          setMembers([...members, ...imported])
         },
-        error: (error) => {
-          console.error('CSV parse error:', error)
-          toast.error('Failed to parse CSV file. Please check the file format.')
+        error: (parseError) => {
+          console.error('CSV parse error:', parseError)
+          toast.error('Failed to parse CSV file. Please ensure it is a valid CSV format.')
         },
       })
     }
@@ -407,7 +629,7 @@ export default function MembersPage() {
   }
 
   const downloadCSVTemplate = () => {
-    const headers = ['first_name', 'last_name', 'middle_name', 'gender', 'dob', 'phone', 'email', 'address', 'occupation', 'marital_status', 'children_count', 'image_url']
+    const headers = ['Full Name', 'Address', 'Email address', 'Phone Number', 'Date of Birth', 'Wedding Anniversary', 'Occupation', 'Church Unit(S)', 'Born Again?', 'Baptised?', 'Image (url)']
     const csv = Papa.unparse({ fields: headers, data: [] })
     const blob = new Blob([csv], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
@@ -419,19 +641,18 @@ export default function MembersPage() {
   }
 
   const exportMembersCSV = () => {
-    const headers = ['first_name', 'last_name', 'middle_name', 'gender', 'dob', 'phone', 'email', 'address', 'occupation', 'marital_status', 'children_count', 'image_url', 'department']
+    const headers = ['Full Name', 'Address', 'Email address', 'Phone Number', 'Date of Birth', 'Wedding Anniversary', 'Occupation', 'Church Unit(S)', 'Born Again?', 'Baptised?', 'Image (url)', 'Department']
     const dataToExport = filteredMembers.map((member) => [
-      member.first_name,
-      member.last_name,
-      member.middle_name || '',
-      member.gender || '',
-      member.dob || '',
-      member.phone || '',
-      member.email || '',
+      `${member.first_name} ${member.last_name}`,
       member.address || '',
+      member.email || '',
+      member.phone || '',
+      member.dob || '',
+      member.anniversary || '',
       member.occupation || '',
-      member.marital_status || '',
-      member.children_count || 0,
+      departments.find((d) => d.id === member.dept_id)?.name || '',
+      member.born_again !== null ? (member.born_again ? 'YES' : 'NO') : '',
+      member.baptised !== null ? (member.baptised ? 'YES' : 'NO') : '',
       member.image_url || '',
       departments.find((d) => d.id === member.dept_id)?.name || '',
     ])
@@ -703,7 +924,10 @@ export default function MembersPage() {
                     <Label htmlFor="dept_id">Department</Label>
                     <Select value={formData.dept_id || ''} onValueChange={(v) => handleInputChange('dept_id', v || '')}>
                       <SelectTrigger>
-                        <SelectValue placeholder="Select department" />
+                        {formData.dept_id 
+                          ? departments.find(d => d.id === formData.dept_id)?.name 
+                          : <SelectValue placeholder="Select department" />
+                        }
                       </SelectTrigger>
                       <SelectContent>
                         {departments.map((dept) => (
@@ -713,6 +937,33 @@ export default function MembersPage() {
                         ))}
                       </SelectContent>
                     </Select>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="born_again">Born Again?</Label>
+                      <Select value={formData.born_again || ''} onValueChange={(v) => handleInputChange('born_again', v || '')}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="yes">Yes</SelectItem>
+                          <SelectItem value="no">No</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="baptised">Baptised?</Label>
+                      <Select value={formData.baptised || ''} onValueChange={(v) => handleInputChange('baptised', v || '')}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="yes">Yes</SelectItem>
+                          <SelectItem value="no">No</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
                   </div>
 
                   <SheetFooter>
@@ -728,14 +979,82 @@ export default function MembersPage() {
       </Sheet>
 
       {!isRegularMember && (
-        <div className="relative max-w-sm">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search members..."
-            value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1) }}
-            className="pl-9"
-          />
+        <div className="space-y-4">
+          <div className="relative max-w-sm">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Search members..."
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1) }}
+              className="pl-9"
+            />
+          </div>
+          
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={deptFilter} onValueChange={(v) => { setDeptFilter(v || ''); setCurrentPage(1) }}>
+              <SelectTrigger className="w-[150px]">
+                {departments.find(d => d.id === deptFilter)?.name || 'All Departments'}
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">All Departments</SelectItem>
+                {departments.map((dept) => (
+                  <SelectItem key={dept.id} value={dept.id}>{dept.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            
+            <Select value={genderFilter} onValueChange={(v) => { setGenderFilter(v || ''); setCurrentPage(1) }}>
+              <SelectTrigger className="w-[130px]">
+                {genderFilter === 'male' ? 'Male' : genderFilter === 'female' ? 'Female' : 'All Genders'}
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">All Genders</SelectItem>
+                <SelectItem value="male">Male</SelectItem>
+                <SelectItem value="female">Female</SelectItem>
+              </SelectContent>
+            </Select>
+            
+            <Select value={maritalFilter} onValueChange={(v) => { setMaritalFilter(v || ''); setCurrentPage(1) }}>
+              <SelectTrigger className="w-[150px]">
+                {maritalFilter ? maritalFilter.charAt(0).toUpperCase() + maritalFilter.slice(1) : 'All Status'}
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">All Status</SelectItem>
+                <SelectItem value="single">Single</SelectItem>
+                <SelectItem value="married">Married</SelectItem>
+                <SelectItem value="divorced">Divorced</SelectItem>
+                <SelectItem value="widowed">Widowed</SelectItem>
+              </SelectContent>
+            </Select>
+            
+            <Select value={bornAgainFilter} onValueChange={(v) => { setBornAgainFilter(v || ''); setCurrentPage(1) }}>
+              <SelectTrigger className="w-[140px]">
+                {bornAgainFilter === 'yes' ? 'Born Again' : bornAgainFilter === 'no' ? 'Not Born Again' : 'Born Again?'}
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">All</SelectItem>
+                <SelectItem value="yes">Born Again</SelectItem>
+                <SelectItem value="no">Not Born Again</SelectItem>
+              </SelectContent>
+            </Select>
+            
+            {(deptFilter || genderFilter || maritalFilter || bornAgainFilter) && (
+              <Button 
+                variant="outline" 
+                size="sm"
+                onClick={() => {
+                  setDeptFilter('')
+                  setGenderFilter('')
+                  setMaritalFilter('')
+                  setBornAgainFilter('')
+                  setCurrentPage(1)
+                }}
+                className="border-dashed"
+              >
+                Clear Filters
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -802,6 +1121,10 @@ export default function MembersPage() {
                             <MoreHorizontal className="h-4 w-4" />
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => setViewingMember(member)}>
+                              <Eye className="mr-2 h-4 w-4" />
+                              View
+                            </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => openEditSheet(member)}>
                               <Edit className="mr-2 h-4 w-4" />
                               Edit
@@ -882,6 +1205,99 @@ export default function MembersPage() {
             </Button>
             <Button variant="destructive" onClick={handleDelete}>
               Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!viewingMember} onOpenChange={(open) => !open && setViewingMember(null)}>
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Member Details</DialogTitle>
+          </DialogHeader>
+          {viewingMember && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="md:col-span-2 flex items-center gap-4">
+                <Avatar className="h-20 w-20">
+                  {viewingMember.image_url && <AvatarImage src={viewingMember.image_url} />}
+                  <AvatarFallback className="text-xl">
+                    {viewingMember.first_name[0]}{viewingMember.last_name[0]}
+                  </AvatarFallback>
+                </Avatar>
+                <div>
+                  <DialogTitle className="text-xl">
+                    {viewingMember.first_name} {viewingMember.middle_name && `${viewingMember.middle_name} `}{viewingMember.last_name}
+                  </DialogTitle>
+                  <p className="text-muted-foreground capitalize">
+                    {viewingMember.gender || 'Not specified'} · {viewingMember.marital_status || 'Not specified'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Email</p>
+                <p className="text-muted-foreground">{viewingMember.email || '-'}</p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Phone</p>
+                <p className="text-muted-foreground">{viewingMember.phone || '-'}</p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Date of Birth</p>
+                <p className="text-muted-foreground">{viewingMember.dob || '-'}</p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Anniversary</p>
+                <p className="text-muted-foreground">{viewingMember.anniversary || '-'}</p>
+              </div>
+
+              <div className="md:col-span-2 space-y-1">
+                <p className="text-sm font-medium">Address</p>
+                <p className="text-muted-foreground">{viewingMember.address || '-'}</p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Occupation</p>
+                <p className="text-muted-foreground">{viewingMember.occupation || '-'}</p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Department</p>
+                <p className="text-muted-foreground">
+                  {departments.find(d => d.id === viewingMember.dept_id)?.name || '-'}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Children Count</p>
+                <p className="text-muted-foreground">{viewingMember.children_count || 0}</p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Born Again</p>
+                <p className="text-muted-foreground">
+                  {viewingMember.born_again === true ? 'Yes' : viewingMember.born_again === false ? 'No' : '-'}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Baptised</p>
+                <p className="text-muted-foreground">
+                  {viewingMember.baptised === true ? 'Yes' : viewingMember.baptised === false ? 'No' : '-'}
+                </p>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setViewingMember(null)}>
+              Close
+            </Button>
+            <Button onClick={() => { setViewingMember(null); openEditSheet(viewingMember!) }}>
+              <Edit className="mr-2 h-4 w-4" />
+              Edit
             </Button>
           </DialogFooter>
         </DialogContent>

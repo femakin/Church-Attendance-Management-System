@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { clearSessionIfStale } from '@/lib/supabase/session'
 import { User } from '@supabase/supabase-js'
 
 export type UserRole = 'admin' | 'hod' | 'worker' | 'member'
@@ -17,11 +18,12 @@ export function useRole() {
   const [user, setUser] = useState<User | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
-  const supabase = createClient()
+  const supabase = useMemo(() => createClient(), [])
 
   useEffect(() => {
     const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
+      const { data: { user }, error } = await supabase.auth.getUser()
+      await clearSessionIfStale(supabase, error)
       setUser(user)
 
       if (user) {
@@ -46,7 +48,7 @@ export function useRole() {
 
   const isAdmin = profile?.role === 'admin'
   const isHOD = profile?.role === 'hod'
-  const isWorker = profile?.role === 'worker' || profile?.role === 'hod' || profile?.role === 'admin'
+  const isWorker = profile?.role === 'worker'
   const isMember = profile?.role === 'member'
 
   return {

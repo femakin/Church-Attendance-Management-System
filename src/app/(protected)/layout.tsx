@@ -11,7 +11,7 @@ export default function ProtectedLayout({
 }) {
   return (
     <TooltipProvider>
-      <SidebarProvider defaultOpen={false}>
+      <SidebarProvider defaultOpen={true}>
         <AuthGuard>
           <div className="flex h-screen w-full">
             <AppSidebar />

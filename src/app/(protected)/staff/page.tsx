@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRole } from '@/hooks/use-role'
+import { logAuditEvent } from '@/lib/audit'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -89,7 +90,7 @@ const roleColors: Record<UserRole, string> = {
 }
 
 export default function StaffPage() {
-  const { loading: roleLoading, isAdmin } = useRole()
+  const { loading: roleLoading, isAdmin, user: currentUser } = useRole()
 
   const [users, setUsers] = useState<User[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
@@ -101,6 +102,8 @@ export default function StaffPage() {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [userToDelete, setUserToDelete] = useState<User | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
 
   const fetchUsers = async () => {
     try {
@@ -208,16 +211,30 @@ export default function StaffPage() {
           return
         }
 
+        
+
+        const payload = {
+          email: formData.email,
+          password: formData.password,
+          full_name: formData.full_name,
+          role: formData.role,
+          dept_id: formData.dept_id || null,
+        }
+        
+        // Check for duplicate HOD before creating
+        if (formData.role === 'hod' && formData.dept_id) {
+          const existingHod = users.find(u => u.role === 'hod' && u.dept_id === formData.dept_id)
+          if (existingHod) {
+            toast.error(`An HOD already exists for ${departments.find(d => d.id === formData.dept_id)?.name} department. Please select a different department.`)
+            setSaving(false)
+            return
+          }
+        }
+        
         const res = await fetch('/api/users', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: formData.email,
-            password: formData.password,
-            full_name: formData.full_name,
-            role: formData.role,
-            dept_id: formData.dept_id,
-          }),
+          body: JSON.stringify(payload),
         })
 
         const data = await res.json()
@@ -229,6 +246,12 @@ export default function StaffPage() {
 
         toast.success('User created successfully')
         setUsers([data.data, ...users])
+        
+        await logAuditEvent(
+          'user_created',
+          `Created user: ${formData.full_name} with role: ${formData.role}`,
+          currentUser?.id || ''
+        )
       }
 
       setIsSheetOpen(false)
@@ -259,6 +282,13 @@ export default function StaffPage() {
 
       toast.success('User deleted successfully')
       setUsers(users.filter(u => u.id !== userToDelete.id))
+      
+      await logAuditEvent(
+        'user_deleted',
+        `Deleted user: ${userToDelete.full_name} (${userToDelete.email})`,
+        currentUser?.id || ''
+      )
+      
       setIsDeleteDialogOpen(false)
       setUserToDelete(null)
     } catch (error) {
@@ -376,10 +406,18 @@ export default function StaffPage() {
 
               <div className="space-y-2">
                 <Label htmlFor="dept_id">Department</Label>
-                <Select value={formData.dept_id || ''} onValueChange={(v) => setFormData({ ...formData, dept_id: v || '' })}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select department (optional)" />
-                  </SelectTrigger>
+                <Select 
+                  value={formData.dept_id || ''} 
+                  onValueChange={(v) => {
+                    setFormData(prev => ({ ...prev, dept_id: v || '' }))
+                  }}
+                >
+              <SelectTrigger>
+                      {formData.dept_id 
+                        ? departments.find(d => d.id === formData.dept_id)?.name || 'Select department (optional)'
+                        : 'Select department (optional)'
+                      }
+                    </SelectTrigger>
                   <SelectContent>
                     {departments.map((dept) => (
                       <SelectItem key={dept.id} value={dept.id}>
@@ -412,74 +450,121 @@ export default function StaffPage() {
         </Sheet>
       </div>
 
-      <Card>
-        <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Department</TableHead>
-              <TableHead>Joined</TableHead>
-              <TableHead className="w-12">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {users.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
-                  No users found
-                </TableCell>
-              </TableRow>
-            ) : (
-              users.map((user) => {
-                const dept = departments.find((d) => d.id === user.dept_id)
-                return (
-                  <TableRow key={user.id}>
-                    <TableCell className="font-medium">{user.full_name}</TableCell>
-                    <TableCell className="text-muted-foreground">{user.email}</TableCell>
-                    <TableCell>
-                      <Badge className={roleColors[user.role]}>
-                        {user.role.toUpperCase()}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>{dept?.name || '-'}</TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {new Date(user.created_at).toLocaleDateString()}
-                    </TableCell>
-                    <TableCell>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger className="flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded-md hover:bg-accent">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onClick={() => openEditSheet(user)}>
-                            <Edit className="mr-2 h-4 w-4" />
-                            Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setUserToDelete(user)
-                              setIsDeleteDialogOpen(true)
-                            }}
-                            className="text-red-600"
-                          >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+      {(() => {
+        const totalPages = Math.ceil(users.length / pageSize)
+        const paginatedUsers = users.slice(
+          (currentPage - 1) * pageSize,
+          currentPage * pageSize
+        )
+
+        return (
+          <Card>
+            <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Role</TableHead>
+                  <TableHead>Department</TableHead>
+                  <TableHead>Joined</TableHead>
+                  <TableHead className="w-12">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {paginatedUsers.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center text-muted-foreground">
+                      No users found
                     </TableCell>
                   </TableRow>
-                )
-              })
+                ) : (
+                  paginatedUsers.map((u) => {
+                    const dept = departments.find((d) => d.id === u.dept_id)
+                    return (
+                      <TableRow key={u.id}>
+                        <TableCell className="font-medium">{u.full_name}</TableCell>
+                        <TableCell className="text-muted-foreground">{u.email}</TableCell>
+                        <TableCell>
+                          <Badge className={roleColors[u.role]}>
+                            {u.role.toUpperCase()}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>{dept?.name || '-'}</TableCell>
+                        <TableCell className="text-muted-foreground">
+                          {new Date(u.created_at).toLocaleDateString()}
+                        </TableCell>
+                        <TableCell>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger className="flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded-md hover:bg-accent">
+                              <MoreHorizontal className="h-4 w-4" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onClick={() => openEditSheet(u)}>
+                                <Edit className="mr-2 h-4 w-4" />
+                                Edit
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setUserToDelete(u)
+                                  setIsDeleteDialogOpen(true)
+                                }}
+                                className="text-red-600"
+                              >
+                                <Trash2 className="mr-2 h-4 w-4" />
+                                Delete
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })
+                )}
+              </TableBody>
+            </Table>
+            </div>
+            {totalPages > 1 && (
+              <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between px-4 py-3 border-t">
+                <div className="text-sm text-muted-foreground">
+                  Showing {(currentPage - 1) * pageSize + 1} to {Math.min(currentPage * pageSize, users.length)} of {users.length} users
+                </div>
+                <div className="flex items-center gap-2">
+                  <Select value={pageSize.toString()} onValueChange={(v) => { setPageSize(Number(v)); setCurrentPage(1) }}>
+                    <SelectTrigger className="w-20">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="5">5</SelectItem>
+                      <SelectItem value="10">10</SelectItem>
+                      <SelectItem value="25">25</SelectItem>
+                      <SelectItem value="50">50</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-sm">Page {currentPage} of {totalPages}</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={currentPage === totalPages}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
             )}
-          </TableBody>
-        </Table>
-        </div>
-      </Card>
+          </Card>
+        )
+      })()}
 
       <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
         <DialogContent>

@@ -14,6 +14,7 @@ import {
   LogOut,
   Calendar,
   Bell,
+  ClipboardList,
 } from 'lucide-react'
 import logo from '@/assets/logo.jpeg'
 import {
@@ -89,6 +90,12 @@ const menuItems: Array<{
     href: '/staff',
     roles: ['admin'] as const,
   },
+  {
+    title: 'Audit Log',
+    icon: ClipboardList,
+    href: '/audit-log',
+    roles: ['admin'] as const,
+  },
 ]
 
 export function AppSidebar() {
@@ -115,7 +122,7 @@ export function AppSidebar() {
     .toUpperCase() ?? 'U'
 
   return (
-    <Sidebar collapsible="icon">
+    <Sidebar>
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
@@ -142,20 +149,19 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupLabel>Navigation</SidebarGroupLabel>
           <SidebarGroupContent>
-            <SidebarMenu>
+<SidebarMenu>
               {filteredItems.map((item) => {
                 const isActive = pathname === item.href
                 return (
                   <SidebarMenuItem key={item.href}>
-                    <Link href={item.href}>
-                      <SidebarMenuButton
-                        isActive={isActive}
-                        className={isActive ? 'bg-primary/10' : ''}
-                      >
-                        <item.icon className="size-4" />
-                        <span>{item.title}</span>
-                        {isActive && <ChevronRight className="ml-auto size-4" />}
-                      </SidebarMenuButton>
+                    <Link
+                      href={item.href}
+                      title={item.title}
+                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${isActive ? 'bg-primary/10 text-primary' : ''}`}
+                    >
+                      <item.icon className="size-5 shrink-0" />
+                      <span className="font-medium">{item.title}</span>
+                      {isActive && <ChevronRight className="ml-auto size-4" />}
                     </Link>
                   </SidebarMenuItem>
                 )
