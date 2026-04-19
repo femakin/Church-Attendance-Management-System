@@ -14,9 +14,9 @@ export async function uploadImage(formData: FormData) {
     return { error: 'Invalid file type. Only JPEG, PNG, GIF, and WebP are allowed.' }
   }
 
-  const maxSize = 5 * 1024 * 1024 // 5MB
+  const maxSize = 900 * 1024 // 900KB
   if (file.size > maxSize) {
-    return { error: 'File too large. Maximum size is 5MB.' }
+    return { error: 'File too large. Maximum size is 900KB.' }
   }
 
   try {
