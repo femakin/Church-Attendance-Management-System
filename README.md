@@ -7,12 +7,13 @@ A modern church database and attendance management system built with Next.js 16+
 ### Core Functionality
 
 - **Authentication** - Role-based access control with Supabase Auth
-- **Member Management** - Full CRUD operations, profile photos, CSV import/export
-- **Attendance Tracking** - Time-locked attendance marking with confirmation dialogs
-- **Department Management** - Create and manage church departments
+- **Member Management** - Full CRUD operations, profile photos, CSV import/export, search & filter
+- **Attendance Tracking** - Time-locked attendance marking with confirmation dialogs, department/phone display
+- **Department Management** - Create and manage church departments, search & pagination
 - **Service Management** - Configure service times and schedules
 - **Staff Management** - Create and manage users with roles (Admin, HOD, Worker, Member)
 - **Analytics Dashboard** - Real-time attendance trends and statistics
+- **Audit Log** - Track all user activities in the system
 
 ### Roles & Permissions
 
@@ -89,6 +90,13 @@ This fixes critical security vulnerabilities:
 - Restricts member edits to self or staff only
 - Restricts profile visibility to self or staff only
 - Only staff (admin/hod/worker) can mark attendance
+
+**Migration 4: `supabase/migrations/20240419_audit_logs.sql`**
+
+This adds:
+- `audit_logs` table to track all user activities
+- Indexes for efficient querying
+- RLS policy for admin-only access to audit logs
 
 ### 4. Create Admin User
 
