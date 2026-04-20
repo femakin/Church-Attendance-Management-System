@@ -161,10 +161,18 @@ export default function MembersPage() {
       const deptId = profile?.dept_id
       let membersQuery = supabase.from('members').select('*').order('last_name')
 
-      if (isMember) {
-        membersQuery = membersQuery.eq('user_id', user?.id)
-      } else if ((isHOD || isWorker) && deptId) {
-        membersQuery = membersQuery.eq('dept_id', deptId)
+      // Admin sees all members - no filter needed
+      // Member (with no worker/hod role) sees only their own profile
+      // HOD and Workers see only their department's members (if dept_id is set)
+      if (!isAdmin) {
+        if (isMember || (!isHOD && !isWorker)) {
+          // Regular member or unknown role - show only their own record
+          membersQuery = membersQuery.eq('user_id', user?.id)
+        } else if ((isHOD || isWorker) && deptId) {
+          // HOD or Worker with a department assigned - filter by dept
+          membersQuery = membersQuery.eq('dept_id', deptId)
+        }
+        // If HOD/Worker but no dept_id - they won't see any members (intentional)
       }
 
       const [membersRes, deptsRes] = await Promise.all([

@@ -32,7 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Plus, MoreHorizontal, Edit, Trash2, Building2 } from 'lucide-react'
+import { Plus, MoreHorizontal, Edit, Trash2, Building2, Search } from 'lucide-react'
 import { toast } from 'sonner'
 
 interface Department {
@@ -58,6 +58,9 @@ export default function DepartmentsPage() {
   const [deptToDelete, setDeptToDelete] = useState<Department | null>(null)
   const [formData, setFormData] = useState<DepartmentFormData>({ name: '', description: '' })
   const [saving, setSaving] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize] = useState(9)
 
   useEffect(() => {
     const fetchDepartments = async () => {
@@ -154,7 +157,18 @@ export default function DepartmentsPage() {
     }
   }
 
-  if (loading || loadingData) {
+  const filteredDepartments = departments.filter(dept =>
+      dept.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (dept.description?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false)
+    )
+
+    const totalPages = Math.ceil(filteredDepartments.length / pageSize)
+    const paginatedDepartments = filteredDepartments.slice(
+      (currentPage - 1) * pageSize,
+      currentPage * pageSize
+    )
+
+    if (loading || loadingData) {
     return <div className="flex h-full items-center justify-center">Loading...</div>
   }
 
@@ -223,8 +237,24 @@ export default function DepartmentsPage() {
         )}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {departments.map((dept) => (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Search departments..."
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1) }}
+              className="pl-9"
+            />
+          </div>
+          <span className="text-sm text-muted-foreground">
+            {filteredDepartments.length} of {departments.length}
+          </span>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {paginatedDepartments.map((dept) => (
           <Card key={dept.id}>
             <CardHeader className="flex flex-row items-start justify-between">
               <div className="flex items-center gap-3">
@@ -266,12 +296,30 @@ export default function DepartmentsPage() {
           </Card>
         ))}
 
-        {departments.length === 0 && (
+        {paginatedDepartments.length === 0 && (
           <div className="col-span-full text-center py-12 text-muted-foreground">
-            No departments yet. Add your first department to get started.
+            {searchQuery ? 'No departments match your search.' : 'No departments yet. Add your first department to get started.'}
           </div>
         )}
+        </div>
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between border-t px-4 py-3">
+          <div className="text-sm text-muted-foreground">
+            Showing {(currentPage - 1) * pageSize + 1} to {Math.min(currentPage * pageSize, filteredDepartments.length)} of {filteredDepartments.length}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}>
+              Previous
+            </Button>
+            <span className="text-sm">Page {currentPage} of {totalPages}</span>
+            <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages}>
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
 
       <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
         <DialogContent>

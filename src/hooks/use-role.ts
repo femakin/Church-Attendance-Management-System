@@ -12,6 +12,7 @@ export interface Profile {
   full_name: string
   role: UserRole
   dept_id: string | null
+  department_name?: string | null
 }
 
 export function useRole() {
@@ -29,13 +30,19 @@ export function useRole() {
       if (user) {
         const { data: profile } = await supabase
           .from('profiles')
-          .select('*')
+          .select('*, departments!profiles_dept_id_fkey(name)')
           .eq('id', user.id)
           .single()
-        setProfile(profile)
+
+          setProfile({
+          ...profile,
+          department_name: profile?.departments?.name || null
+        })
       }
       setLoading(false)
     }
+
+
 
     getUser()
 

@@ -34,6 +34,7 @@ interface AuditLog {
   user_id: string
   user_name: string
   user_email: string
+  user_phone: string | null
   user_role: string
   dept_name: string | null
   action: string
@@ -161,10 +162,11 @@ export default function AuditLogPage() {
   )
 
   const exportCSV = () => {
-    const headers = ['Name', 'Email', 'Role', 'Department', 'Action', 'Description', 'IP Address', 'Time']
+    const headers = ['Name', 'Email', 'Phone', 'Role', 'Department', 'Action', 'Description', 'IP Address', 'Time']
     const dataToExport = filteredLogs.map((log) => [
       log.user_name,
       log.user_email,
+      log.user_phone || '-',
       log.user_role,
       log.dept_name || '-',
       log.action,
@@ -324,6 +326,7 @@ export default function AuditLogPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>User</TableHead>
+                <TableHead>Phone</TableHead>
                 <TableHead>Role / Department</TableHead>
                 <TableHead>Action</TableHead>
                 <TableHead>Description</TableHead>
@@ -334,7 +337,7 @@ export default function AuditLogPage() {
             <TableBody>
               {paginatedLogs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground">
+                  <TableCell colSpan={7} className="text-center text-muted-foreground">
                     No audit logs found
                   </TableCell>
                 </TableRow>
@@ -344,6 +347,9 @@ export default function AuditLogPage() {
                     <TableCell>
                       <div className="font-medium">{log.user_name}</div>
                       <div className="text-sm text-muted-foreground">{log.user_email}</div>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {log.user_phone || '-'}
                     </TableCell>
                     <TableCell>
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${roleColors[log.user_role] || roleColors.member}`}>

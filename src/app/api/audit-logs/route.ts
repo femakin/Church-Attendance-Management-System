@@ -35,10 +35,13 @@ export async function GET() {
     let userMap: Record<string, { full_name: string; email: string; role: string; dept_id: string | null }> = {}
     
     if (userIds.length > 0) {
-      const { data: profiles } = await supabase
+      const { data: profiles, error: profileError } = await supabase
         .from('profiles')
         .select('id, full_name, role, dept_id')
         .in('id', userIds)
+      
+      console.log('Profiles error:', profileError)
+      console.log('Profiles data:', profiles)
       
       if (profiles) {
         profiles.forEach(p => {
@@ -82,6 +85,7 @@ export async function GET() {
       user_name: userMap[log.user_id]?.full_name || 'Unknown',
       user_email: userMap[log.user_id]?.email || 'Unknown',
       user_role: userMap[log.user_id]?.role || 'Unknown',
+      user_phone: null,
       dept_name: userMap[log.user_id]?.dept_id ? deptMap[userMap[log.user_id].dept_id!] : null,
     })) || []
 

@@ -36,6 +36,10 @@ export default function ProfilePage() {
             <label className="text-sm font-medium text-muted-foreground">User ID</label>
             <p className="text-sm font-mono">{profile?.id || 'Not set'}</p>
           </div>
+          <div>
+            <label className="text-sm font-medium text-muted-foreground">Department</label>
+            <p className="text-sm font-mono">{profile?.department_name || 'Not set'}</p>
+          </div>
         </CardContent>
       </Card>
     </div>

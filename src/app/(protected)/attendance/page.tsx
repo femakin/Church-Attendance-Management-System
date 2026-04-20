@@ -63,6 +63,7 @@ interface Service {
 }
 
 interface Member {
+  phone: string | null
   id: string
   user_id: string | null
   first_name: string
@@ -124,6 +125,7 @@ export default function AttendancePage() {
   const [attendance, setAttendance] = useState<Map<string, AttendanceRecord>>(new Map())
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedMembers, setSelectedMembers] = useState<Set<string>>(new Set())
+  const [selectedDepartment, setSelectedDepartment] = useState<string>("all")
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [currentTime, setCurrentTime] = useState(new Date())
@@ -278,9 +280,12 @@ export default function AttendancePage() {
     }
   }
 
+
   const filteredMembers = members.filter((member) => {
-    const fullName = `${member.first_name} ${member.last_name} ${member.middle_name || ''}`.toLowerCase()
-    return fullName.includes(searchQuery.toLowerCase())
+    const fullName = `${member.first_name} ${member.last_name} ${member.middle_name || ""}`.toLowerCase()
+    const matchesSearch = fullName.includes(searchQuery.toLowerCase())
+    const matchesDept = selectedDepartment === "all" || member.dept_id === selectedDepartment
+    return matchesSearch && matchesDept
   })
 
   const [currentPage, setCurrentPage] = useState(1)
@@ -571,7 +576,7 @@ export default function AttendancePage() {
           </Card>
         )}
 
-        {!isWorker && (
+        {!canMarkAttendance && (
           <Card>
             <CardContent className="pt-6">
               <div className="text-center text-muted-foreground">
@@ -583,7 +588,7 @@ export default function AttendancePage() {
 
         {selectedService && (
           <>
-            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between py-4">
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 max-w-sm">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -594,6 +599,19 @@ export default function AttendancePage() {
                     className="pl-9"
                   />
                 </div>
+                <Select value={selectedDepartment || "all"} onValueChange={(v) => { setSelectedDepartment(v || "all"); setCurrentPage(1) }}>
+                  <SelectTrigger className="w-[180px]">
+                    <SelectValue placeholder="All Departments" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Departments</SelectItem>
+                    {departments.map((dept) => (
+                      <SelectItem key={dept.id} value={dept.id || ''}>
+                        {dept.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <Button variant="outline" onClick={exportAttendanceCSV}>
                   <Download className="mr-2 h-4 w-4" />
                   Export
@@ -628,6 +646,8 @@ export default function AttendancePage() {
                       </TableHead>
                     )}
                     <TableHead>Member</TableHead>
+                    <TableHead>Department</TableHead>
+                    <TableHead>Phone</TableHead>
                     <TableHead>Status</TableHead>
                     {canMarkAttendance && <TableHead className="w-24">Action</TableHead>}
                   </TableRow>
@@ -635,7 +655,7 @@ export default function AttendancePage() {
                 <TableBody>
                   {paginatedMembers.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="text-center text-muted-foreground">
+                      <TableCell colSpan={6} className="text-center text-muted-foreground">
                         No members found
                       </TableCell>
                     </TableRow>
@@ -670,6 +690,10 @@ export default function AttendancePage() {
                               </div>
                             </div>
                           </TableCell>
+                          <TableCell>
+                            {departments.find(d => d.id === member.dept_id)?.name || '-'}
+                          </TableCell>
+                          <TableCell>{member.phone || '-'}</TableCell>
                           <TableCell>
                             {isPresent ? (
                               <Badge className="bg-green-100 text-green-800 hover:bg-green-100 dark:bg-green-900 dark:text-green-100">
